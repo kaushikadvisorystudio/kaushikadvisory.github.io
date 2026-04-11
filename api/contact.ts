@@ -2,10 +2,47 @@ import { Resend } from 'resend';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
-// Simple in-memory rate limiting (resets on function cold start)
-const rateLimit = new Map<string, { count: number; resetTime: number }>();
-const RATE_LIMIT_WINDOW = 15 * 60 * 1000; // 15 minutes
-const RATE_LIMIT_MAX = 3; // 3 submissions per window
+type RateLimitRecord = {
+  count: number;
+  timestamp: number;
+};
+
+// Basic in-memory rate limiter for Vercel serverless functions.
+// Note: this limiter is not persistent across cold starts or separate serverless instances.
+const rateLimitMap = new Map<string, RateLimitRecord>();
+const RATE_LIMIT_WINDOW = 60 * 1000; // 60 seconds
+const RATE_LIMIT_MAX = 5; // 5 requests per minute per IP
+
+function getClientIp(req: any): string {
+  const forwarded = req.headers['x-forwarded-for'];
+
+  if (typeof forwarded === 'string') {
+    return forwarded.split(',')[0].trim();
+  }
+
+  if (Array.isArray(forwarded) && forwarded.length > 0) {
+    return String(forwarded[0]).trim();
+  }
+
+  return req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown';
+}
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const record = rateLimitMap.get(ip);
+
+  if (!record || now - record.timestamp > RATE_LIMIT_WINDOW) {
+    rateLimitMap.set(ip, { count: 1, timestamp: now });
+    return false;
+  }
+
+  if (record.count >= RATE_LIMIT_MAX) {
+    return true;
+  }
+
+  rateLimitMap.set(ip, { count: record.count + 1, timestamp: record.timestamp });
+  return false;
+}
 
 function sanitizeInput(input: string): string {
   return input
@@ -143,11 +180,7 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    // Basic rate limiting
-    const clientIP = req.headers['x-forwarded-for']?.split(',')[0] ||
-                     req.headers['x-real-ip'] ||
-                     req.connection?.remoteAddress ||
-                     'unknown';
+    const clientIP = getClientIp(req);
 
     console.log('Client IP:', clientIP);
 
@@ -215,6 +248,6 @@ export default async function handler(req: any, res: any) {
     res.status(200).json({ success: true, message: 'Email sent successfully' });
   } catch (error) {
     console.error('Error sending email:', error);
-    res.status(500).json({ success: false, message: 'Failed to send email' });
+    res.status(500).json({ success: false, message: 'Internal server error' });
   }
 }
