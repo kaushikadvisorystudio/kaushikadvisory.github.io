@@ -2,6 +2,10 @@ import { Resend } from 'resend';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
+const INTERNAL_SENDER = 'Kaushik Advisory <onboarding@resend.dev>';
+const INTERNAL_RECIPIENT = 'info.kaushikadvisorystudio@gmail.com';
+const AUTO_REPLY_SUBJECT = "We've received your message";
+
 // NOTE: Use onboarding@resend.dev for testing and delivery from Resend.
 // Custom sending domains must be verified in your Resend project settings
 // before sending from your own domain in production.
