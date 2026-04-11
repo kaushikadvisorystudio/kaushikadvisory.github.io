@@ -244,40 +244,40 @@ export default async function handler(req: any, res: any) {
       second: '2-digit'
     });
 
-    console.log('Sending internal notification email to:', 'info.kaushikadvisorystudio@gmail.com');
+    console.log('Sending internal notification email to:', INTERNAL_RECIPIENT);
     const internalSubject = `🚀 New Client Inquiry - ${sanitizedName}`;
-    const internalSender = 'Kaushik Advisory <onboarding@resend.dev>';
-    const internalRecipient = 'info.kaushikadvisorystudio@gmail.com';
 
     const internalResult = await resend.emails.send({
-      from: internalSender,
-      to: internalRecipient,
+      from: INTERNAL_SENDER,
+      to: INTERNAL_RECIPIENT,
       subject: internalSubject,
       html: CONTACT_RECEIVED_TEMPLATE({ name: sanitizedName, email: sanitizedEmail, message: sanitizedMessage, timestamp }),
+      text: `New inquiry from ${sanitizedName} <${sanitizedEmail}>\n\nMessage:\n${sanitizedMessage}`,
+      reply_to: INTERNAL_RECIPIENT,
     });
 
     console.log('RESEND RESPONSE internal:', JSON.stringify({
-      recipient: internalRecipient,
-      sender: internalSender,
+      recipient: INTERNAL_RECIPIENT,
+      sender: INTERNAL_SENDER,
       subject: internalSubject,
       result: internalResult,
     }, null, 2));
 
     console.log('Sending auto-reply email to:', sanitizedEmail);
-    const autoReplySubject = "We've received your message";
-    const autoReplySender = 'Kaushik Advisory <onboarding@resend.dev>';
 
     const autoReplyResult = await resend.emails.send({
-      from: autoReplySender,
+      from: INTERNAL_SENDER,
       to: sanitizedEmail,
-      subject: autoReplySubject,
+      subject: AUTO_REPLY_SUBJECT,
       html: AUTO_REPLY_TEMPLATE({ name: sanitizedName, email: sanitizedEmail, message: sanitizedMessage }),
+      text: `Hi ${sanitizedName},\n\nThank you for reaching out to Kaushik Advisory Studio. We've received your message and our team will get back to you within 24 hours.\n\nBest regards,\nKaushik Advisory Team`,
+      reply_to: INTERNAL_RECIPIENT,
     });
 
     console.log('RESEND RESPONSE auto-reply:', JSON.stringify({
       recipient: sanitizedEmail,
-      sender: autoReplySender,
-      subject: autoReplySubject,
+      sender: INTERNAL_SENDER,
+      subject: AUTO_REPLY_SUBJECT,
       result: autoReplyResult,
     }, null, 2));
 
