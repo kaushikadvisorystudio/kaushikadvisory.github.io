@@ -1,10 +1,21 @@
 import { Resend } from 'resend';
+import nodemailer from 'nodemailer';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
 const INTERNAL_SENDER = 'Kaushik Advisory <onboarding@resend.dev>';
 const INTERNAL_RECIPIENT = 'info.kaushikadvisorystudio@gmail.com';
 const AUTO_REPLY_SUBJECT = "We've received your message";
+
+const smtpTransporter = nodemailer.createTransport({
+  host: 'smtp.gmail.com',
+  port: 587,
+  secure: false,
+  auth: {
+    user: process.env.GMAIL_USER,
+    pass: process.env.GMAIL_APP_PASSWORD,
+  },
+});
 
 // NOTE: Use onboarding@resend.dev for testing and delivery from Resend.
 // Custom sending domains must be verified in your Resend project settings
@@ -267,23 +278,31 @@ export default async function handler(req: any, res: any) {
       result: internalResult,
     }, null, 2));
 
-    console.log('Sending auto-reply email to:', sanitizedEmail);
+    console.log('Sending auto-reply SMTP email to:', sanitizedEmail);
 
-    const autoReplyResult = await resend.emails.send({
-      from: INTERNAL_SENDER,
-      to: sanitizedEmail,
-      subject: AUTO_REPLY_SUBJECT,
-      html: AUTO_REPLY_TEMPLATE({ name: sanitizedName, email: sanitizedEmail, message: sanitizedMessage }),
-      text: `Hi ${sanitizedName},\n\nThank you for reaching out to Kaushik Advisory Studio. We've received your message and our team will get back to you within 24 hours.\n\nBest regards,\nKaushik Advisory Team`,
-      reply_to: INTERNAL_RECIPIENT,
-    });
+    // NEW AUTO-REPLY SMTP SECTION
+    try {
+      if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
+        throw new Error('Gmail SMTP credentials are not configured');
+      }
 
-    console.log('RESEND RESPONSE auto-reply:', JSON.stringify({
-      recipient: sanitizedEmail,
-      sender: INTERNAL_SENDER,
-      subject: AUTO_REPLY_SUBJECT,
-      result: autoReplyResult,
-    }, null, 2));
+      const smtpResult = await smtpTransporter.sendMail({
+        from: 'Kaushik Advisory <info.kaushikadvisorystudio@gmail.com>',
+        to: sanitizedEmail,
+        subject: AUTO_REPLY_SUBJECT,
+        text: `Hi ${sanitizedName},\n\nThank you for reaching out to Kaushik Advisory Studio. We've received your message and our team will get back to you within 24 hours.\n\nBest regards,\nKaushik Advisory Team`,
+        html: AUTO_REPLY_TEMPLATE({ name: sanitizedName, email: sanitizedEmail, message: sanitizedMessage }),
+      });
+
+      console.log('SMTP auto-reply sent:', JSON.stringify({
+        recipient: sanitizedEmail,
+        sender: 'Kaushik Advisory <info.kaushikadvisorystudio@gmail.com>',
+        subject: AUTO_REPLY_SUBJECT,
+        result: smtpResult,
+      }, null, 2));
+    } catch (smtpError) {
+      console.error('SMTP auto-reply error:', smtpError instanceof Error ? smtpError.stack : smtpError);
+    }
 
     console.log('Emails sent successfully');
     res.status(200).json({ success: true, message: 'Email sent successfully' });
