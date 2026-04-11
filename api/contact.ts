@@ -2,6 +2,10 @@ import { Resend } from 'resend';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
+// NOTE: Use onboarding@resend.dev for testing and delivery from Resend.
+// Custom sending domains must be verified in your Resend project settings
+// before sending from your own domain in production.
+
 type RateLimitRecord = {
   count: number;
   timestamp: number;
@@ -15,6 +19,7 @@ const RATE_LIMIT_MAX = 5; // 5 requests per minute per IP
 
 function getClientIp(req: any): string {
   const forwarded = req.headers['x-forwarded-for'];
+  const realIp = req.headers['x-real-ip'];
 
   if (typeof forwarded === 'string') {
     return forwarded.split(',')[0].trim();
@@ -22,6 +27,10 @@ function getClientIp(req: any): string {
 
   if (Array.isArray(forwarded) && forwarded.length > 0) {
     return String(forwarded[0]).trim();
+  }
+
+  if (typeof realIp === 'string' && realIp.trim().length > 0) {
+    return realIp.trim();
   }
 
   return req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown';
@@ -179,6 +188,11 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ success: false, message: 'Method not allowed' });
   }
 
+  if (!process.env.RESEND_API_KEY) {
+    console.error('Missing RESEND_API_KEY in environment. Add RESEND_API_KEY in Vercel project settings.');
+    return res.status(500).json({ success: false, message: 'Internal server error', error: 'Missing RESEND_API_KEY' });
+  }
+
   try {
     const clientIP = getClientIp(req);
 
@@ -193,7 +207,11 @@ export default async function handler(req: any, res: any) {
     }
 
     const { name, email, message }: ContactFormData = req.body;
-    console.log('Received form data:', { name, email, message: message?.substring(0, 50) + '...' });
+    console.log('Received contact payload:', {
+      name: name?.trim(),
+      email: email?.trim(),
+      messageLength: message?.length ?? 0,
+    });
 
     // Basic validation
     if (!name || !email || !message) {
@@ -227,27 +245,47 @@ export default async function handler(req: any, res: any) {
     });
 
     console.log('Sending internal notification email to:', 'info.kaushikadvisorystudio@gmail.com');
-    // Send internal notification email
-    await resend.emails.send({
-      from: 'info.kaushikadvisorystudio@gmail.com',
-      to: 'info.kaushikadvisorystudio@gmail.com',
-      subject: `🚀 New Client Inquiry - ${sanitizedName}`,
+    const internalSubject = `🚀 New Client Inquiry - ${sanitizedName}`;
+    const internalSender = 'Kaushik Advisory <onboarding@resend.dev>';
+    const internalRecipient = 'info.kaushikadvisorystudio@gmail.com';
+
+    const internalResult = await resend.emails.send({
+      from: internalSender,
+      to: internalRecipient,
+      subject: internalSubject,
       html: CONTACT_RECEIVED_TEMPLATE({ name: sanitizedName, email: sanitizedEmail, message: sanitizedMessage, timestamp }),
     });
 
+    console.log('RESEND RESPONSE internal:', JSON.stringify({
+      recipient: internalRecipient,
+      sender: internalSender,
+      subject: internalSubject,
+      result: internalResult,
+    }, null, 2));
+
     console.log('Sending auto-reply email to:', sanitizedEmail);
-    // Send auto-reply to client
-    await resend.emails.send({
-      from: 'info.kaushikadvisorystudio@gmail.com',
+    const autoReplySubject = "We've received your message";
+    const autoReplySender = 'Kaushik Advisory <onboarding@resend.dev>';
+
+    const autoReplyResult = await resend.emails.send({
+      from: autoReplySender,
       to: sanitizedEmail,
-      subject: 'We received your request - Kaushik Advisory',
+      subject: autoReplySubject,
       html: AUTO_REPLY_TEMPLATE({ name: sanitizedName, email: sanitizedEmail, message: sanitizedMessage }),
     });
+
+    console.log('RESEND RESPONSE auto-reply:', JSON.stringify({
+      recipient: sanitizedEmail,
+      sender: autoReplySender,
+      subject: autoReplySubject,
+      result: autoReplyResult,
+    }, null, 2));
 
     console.log('Emails sent successfully');
     res.status(200).json({ success: true, message: 'Email sent successfully' });
   } catch (error) {
-    console.error('Error sending email:', error);
-    res.status(500).json({ success: false, message: 'Internal server error' });
+    console.error('Error sending email:', error instanceof Error ? error.stack : error);
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    res.status(500).json({ success: false, message: 'Internal server error', error: errorMessage });
   }
 }
