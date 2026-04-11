@@ -62,6 +62,26 @@ export default function Contact() {
     setMessage('Sending your message...');
 
     try {
+      // For local development testing, simulate API call
+      if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+        console.log('Local development - simulating email send with data:', {
+          name: name.trim(),
+          email: email.trim(),
+          message: message.trim()
+        });
+        // Simulate API delay
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        // Simulate success
+        setStatus('success');
+        setMessage('✓ [LOCAL TEST] Message would be sent successfully! Check console for data.');
+        formRef.current.reset();
+        setTimeout(() => {
+          setStatus('idle');
+          setMessage('');
+        }, 5000);
+        return;
+      }
+
       const response = await fetch('/api/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -116,8 +136,8 @@ export default function Contact() {
               <Mail size={20} color="var(--color-primary)" style={{ marginTop: '4px', flexShrink: 0 }} />
               <div>
                 <p style={{ margin: 0, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)' }}>Email</p>
-                <a href="mailto:info@kaushikadvisory.studio" style={{ color: 'var(--color-primary)', fontWeight: 600 }}>
-                  info@kaushikadvisory.studio
+                <a href="mailto:info.kaushikadvisorystudio@gmail.com" style={{ color: 'var(--color-primary)', fontWeight: 600 }}>
+                  info.kaushikadvisorystudio@gmail.com
                 </a>
               </div>
             </div>

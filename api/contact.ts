@@ -125,7 +125,7 @@ const AUTO_REPLY_TEMPLATE = (data: ContactFormData) => `
       </p>
 
       <div style="margin-top: 20px;">
-        <a href="mailto:info@kaushikadvisory.studio" style="color: #667eea; text-decoration: none; font-weight: 500;">info@kaushikadvisory.studio</a><br>
+        <a href="mailto:info.kaushikadvisorystudio@gmail.com" style="color: #667eea; text-decoration: none; font-weight: 500;">info.kaushikadvisorystudio@gmail.com</a><br>
         <a href="https://kaushikadvisory.studio" style="color: #667eea; text-decoration: none; font-weight: 500;">www.kaushikadvisory.studio</a>
       </div>
     </div>
@@ -135,7 +135,10 @@ const AUTO_REPLY_TEMPLATE = (data: ContactFormData) => `
 `;
 
 export default async function handler(req: any, res: any) {
+  console.log('Contact API called with method:', req.method);
+
   if (req.method !== 'POST') {
+    console.log('Method not allowed:', req.method);
     return res.status(405).json({ success: false, message: 'Method not allowed' });
   }
 
@@ -146,7 +149,10 @@ export default async function handler(req: any, res: any) {
                      req.connection?.remoteAddress ||
                      'unknown';
 
+    console.log('Client IP:', clientIP);
+
     if (isRateLimited(clientIP)) {
+      console.log('Rate limited for IP:', clientIP);
       return res.status(429).json({
         success: false,
         message: 'Too many requests. Please try again later.'
@@ -154,6 +160,7 @@ export default async function handler(req: any, res: any) {
     }
 
     const { name, email, message }: ContactFormData = req.body;
+    console.log('Received form data:', { name, email, message: message?.substring(0, 50) + '...' });
 
     // Basic validation
     if (!name || !email || !message) {
@@ -186,22 +193,25 @@ export default async function handler(req: any, res: any) {
       second: '2-digit'
     });
 
+    console.log('Sending internal notification email to:', 'info.kaushikadvisorystudio@gmail.com');
     // Send internal notification email
     await resend.emails.send({
-      from: 'Kaushik Advisory <noreply@kaushikadvisory.studio>',
-      to: 'info@kaushikadvisory.studio', // Replace with actual business email
+      from: 'info.kaushikadvisorystudio@gmail.com',
+      to: 'info.kaushikadvisorystudio@gmail.com',
       subject: `🚀 New Client Inquiry - ${sanitizedName}`,
       html: CONTACT_RECEIVED_TEMPLATE({ name: sanitizedName, email: sanitizedEmail, message: sanitizedMessage, timestamp }),
     });
 
+    console.log('Sending auto-reply email to:', sanitizedEmail);
     // Send auto-reply to client
     await resend.emails.send({
-      from: 'Kaushik Advisory <noreply@kaushikadvisory.studio>',
+      from: 'info.kaushikadvisorystudio@gmail.com',
       to: sanitizedEmail,
       subject: 'We received your request - Kaushik Advisory',
       html: AUTO_REPLY_TEMPLATE({ name: sanitizedName, email: sanitizedEmail, message: sanitizedMessage }),
     });
 
+    console.log('Emails sent successfully');
     res.status(200).json({ success: true, message: 'Email sent successfully' });
   } catch (error) {
     console.error('Error sending email:', error);
