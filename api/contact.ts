@@ -1,0 +1,210 @@
+import { Resend } from 'resend';
+
+const resend = new Resend(process.env.RESEND_API_KEY);
+
+// Simple in-memory rate limiting (resets on function cold start)
+const rateLimit = new Map<string, { count: number; resetTime: number }>();
+const RATE_LIMIT_WINDOW = 15 * 60 * 1000; // 15 minutes
+const RATE_LIMIT_MAX = 3; // 3 submissions per window
+
+function sanitizeInput(input: string): string {
+  return input
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#x27;')
+    .replace(/\//g, '&#x2F;');
+}
+
+interface ContactFormData {
+  name: string;
+  email: string;
+  message: string;
+}
+
+const CONTACT_RECEIVED_TEMPLATE = (data: ContactFormData & { timestamp: string }) => `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>New Client Inquiry</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; border-radius: 10px 10px 0 0; margin-bottom: 0;">
+    <h1 style="color: white; margin: 0; font-size: 24px;">🚀 New Client Inquiry</h1>
+    <p style="color: rgba(255,255,255,0.9); margin: 10px 0 0 0; font-size: 16px;">Someone reached out through your website</p>
+  </div>
+
+  <div style="border: 1px solid #e1e5e9; border-top: none; border-radius: 0 0 10px 10px; padding: 30px; background: #ffffff;">
+    <div style="margin-bottom: 25px;">
+      <h2 style="color: #1a202c; margin: 0 0 20px 0; font-size: 20px; border-bottom: 2px solid #667eea; padding-bottom: 10px;">Client Details</h2>
+
+      <div style="background: #f7fafc; padding: 15px; border-radius: 8px; margin-bottom: 15px;">
+        <strong style="color: #2d3748;">Name:</strong>
+        <span style="margin-left: 10px; color: #4a5568;">${data.name}</span>
+      </div>
+
+      <div style="background: #f7fafc; padding: 15px; border-radius: 8px; margin-bottom: 15px;">
+        <strong style="color: #2d3748;">Email:</strong>
+        <a href="mailto:${data.email}" style="margin-left: 10px; color: #667eea; text-decoration: none;">${data.email}</a>
+      </div>
+
+      <div style="background: #f7fafc; padding: 15px; border-radius: 8px; margin-bottom: 15px;">
+        <strong style="color: #2d3748;">Received:</strong>
+        <span style="margin-left: 10px; color: #4a5568;">${data.timestamp}</span>
+      </div>
+    </div>
+
+    <div>
+      <h3 style="color: #1a202c; margin: 25px 0 15px 0; font-size: 18px;">Message</h3>
+      <div style="background: #f7fafc; padding: 20px; border-radius: 8px; border-left: 4px solid #667eea;">
+        <p style="margin: 0; color: #2d3748; white-space: pre-wrap;">${data.message}</p>
+      </div>
+    </div>
+
+    <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e1e5e9;">
+      <p style="margin: 0; font-size: 14px; color: #718096;">
+        This inquiry was sent through the Kaushik Advisory contact form.
+      </p>
+    </div>
+  </div>
+</body>
+</html>
+`;
+
+const AUTO_REPLY_TEMPLATE = (data: ContactFormData) => `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Thank you for reaching out</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; border-radius: 10px 10px 0 0; margin-bottom: 0;">
+    <h1 style="color: white; margin: 0; font-size: 24px;">Thank You for Reaching Out</h1>
+    <p style="color: rgba(255,255,255,0.9); margin: 10px 0 0 0; font-size: 16px;">Kaushik Advisory</p>
+  </div>
+
+  <div style="border: 1px solid #e1e5e9; border-top: none; border-radius: 0 0 10px 10px; padding: 30px; background: #ffffff;">
+    <div style="margin-bottom: 25px;">
+      <h2 style="color: #1a202c; margin: 0 0 20px 0; font-size: 20px;">Dear ${data.name},</h2>
+
+      <p style="font-size: 16px; color: #4a5568; margin-bottom: 20px;">
+        Thank you for your interest in Kaushik Advisory. We've received your message and appreciate you taking the time to reach out to us.
+      </p>
+
+      <div style="background: #f0f9ff; padding: 20px; border-radius: 8px; margin: 25px 0; border-left: 4px solid #3b82f6;">
+        <h3 style="color: #1e40af; margin: 0 0 10px 0; font-size: 18px;">What happens next?</h3>
+        <ul style="color: #374151; margin: 0; padding-left: 20px;">
+          <li>Our team will review your inquiry within 24 hours</li>
+          <li>We'll prepare a personalized response based on your needs</li>
+          <li>You can expect to hear back from us within 1-2 business days</li>
+        </ul>
+      </div>
+
+      <p style="font-size: 16px; color: #4a5568; margin-bottom: 20px;">
+        Whether you're looking for export-import consulting, machinery sourcing, or AI product integration, we're here to help transform your business operations.
+      </p>
+
+      <p style="font-size: 16px; color: #4a5568; margin-bottom: 25px;">
+        If you have any urgent questions or additional information to share, feel free to reply to this email.
+      </p>
+    </div>
+
+    <div style="background: #f8fafc; padding: 20px; border-radius: 8px; margin-bottom: 25px;">
+      <h4 style="color: #1a202c; margin: 0 0 10px 0; font-size: 16px;">Your Message Summary:</h4>
+      <p style="margin: 0; color: #4a5568; font-style: italic;">"${data.message.length > 100 ? data.message.substring(0, 100) + '...' : data.message}"</p>
+    </div>
+
+    <div style="border-top: 1px solid #e1e5e9; padding-top: 20px;">
+      <p style="margin: 0 0 10px 0; font-size: 14px; color: #718096;">
+        <strong>Best regards,</strong><br>
+        The Kaushik Advisory Team
+      </p>
+
+      <div style="margin-top: 20px;">
+        <a href="mailto:info@kaushikadvisory.studio" style="color: #667eea; text-decoration: none; font-weight: 500;">info@kaushikadvisory.studio</a><br>
+        <a href="https://kaushikadvisory.studio" style="color: #667eea; text-decoration: none; font-weight: 500;">www.kaushikadvisory.studio</a>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+`;
+
+export default async function handler(req: any, res: any) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ success: false, message: 'Method not allowed' });
+  }
+
+  try {
+    // Basic rate limiting
+    const clientIP = req.headers['x-forwarded-for']?.split(',')[0] ||
+                     req.headers['x-real-ip'] ||
+                     req.connection?.remoteAddress ||
+                     'unknown';
+
+    if (isRateLimited(clientIP)) {
+      return res.status(429).json({
+        success: false,
+        message: 'Too many requests. Please try again later.'
+      });
+    }
+
+    const { name, email, message }: ContactFormData = req.body;
+
+    // Basic validation
+    if (!name || !email || !message) {
+      return res.status(400).json({ success: false, message: 'All fields are required' });
+    }
+
+    // Basic email validation
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(email)) {
+      return res.status(400).json({ success: false, message: 'Invalid email format' });
+    }
+
+    // Sanitize inputs
+    const sanitizedName = sanitizeInput(name.trim());
+    const sanitizedEmail = email.trim().toLowerCase();
+    const sanitizedMessage = sanitizeInput(message.trim());
+
+    // Length validation
+    if (sanitizedName.length > 100 || sanitizedMessage.length > 2000) {
+      return res.status(400).json({ success: false, message: 'Input too long' });
+    }
+
+    const timestamp = new Date().toLocaleString('en-US', {
+      timeZone: 'UTC',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+
+    // Send internal notification email
+    await resend.emails.send({
+      from: 'Kaushik Advisory <noreply@kaushikadvisory.studio>',
+      to: 'info@kaushikadvisory.studio', // Replace with actual business email
+      subject: `🚀 New Client Inquiry - ${sanitizedName}`,
+      html: CONTACT_RECEIVED_TEMPLATE({ name: sanitizedName, email: sanitizedEmail, message: sanitizedMessage, timestamp }),
+    });
+
+    // Send auto-reply to client
+    await resend.emails.send({
+      from: 'Kaushik Advisory <noreply@kaushikadvisory.studio>',
+      to: sanitizedEmail,
+      subject: 'We received your request - Kaushik Advisory',
+      html: AUTO_REPLY_TEMPLATE({ name: sanitizedName, email: sanitizedEmail, message: sanitizedMessage }),
+    });
+
+    res.status(200).json({ success: true, message: 'Email sent successfully' });
+  } catch (error) {
+    console.error('Error sending email:', error);
+    res.status(500).json({ success: false, message: 'Failed to send email' });
+  }
+}

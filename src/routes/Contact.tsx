@@ -1,12 +1,13 @@
 import { FormEvent, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Send, Mail, Phone } from 'lucide-react';
-import emailjs from '@emailjs/browser';
+import { Send, Mail, Phone, Loader2 } from 'lucide-react';
 import { Button, Input, Textarea } from '../components/ui';
 
-const SERVICE_ID = import.meta.env.VITE_EMAILJS_SERVICE_ID || 'YOUR_SERVICE_ID';
-const TEMPLATE_ID = import.meta.env.VITE_EMAILJS_TEMPLATE_ID || 'YOUR_TEMPLATE_ID';
-const PUBLIC_KEY = import.meta.env.VITE_EMAILJS_PUBLIC_KEY || 'YOUR_PUBLIC_KEY';
+interface ContactFormData {
+  name: string;
+  email: string;
+  message: string;
+}
 
 const container = {
   hidden: { opacity: 0 },
@@ -38,28 +39,52 @@ export default function Contact() {
     if (!formRef.current) return;
 
     const formData = new FormData(formRef.current);
-    const requiredFields = ['from_name', 'from_email', 'subject', 'message'];
-    for (const field of requiredFields) {
-      if (!formData.get(field) || String(formData.get(field)).trim() === '') {
-        setStatus('error');
-        setMessage('Please fill all mandatory fields before submitting.');
-        return;
-      }
+    const name = formData.get('name') as string;
+    const email = formData.get('email') as string;
+    const message = formData.get('message') as string;
+
+    // Basic validation
+    if (!name?.trim() || !email?.trim() || !message?.trim()) {
+      setStatus('error');
+      setMessage('Please fill all mandatory fields before submitting.');
+      return;
+    }
+
+    // Basic email validation
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(email)) {
+      setStatus('error');
+      setMessage('Please enter a valid email address.');
+      return;
     }
 
     setStatus('sending');
     setMessage('Sending your message...');
 
     try {
-      await emailjs.sendForm(SERVICE_ID, TEMPLATE_ID, formRef.current, PUBLIC_KEY);
-      setStatus('success');
-      setMessage('✓ Thank you! Your message has been sent successfully. We\'ll get back to you soon.');
-      formRef.current.reset();
-      setTimeout(() => setStatus('idle'), 5000);
+      const response = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name.trim(), email: email.trim(), message: message.trim() }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok && data.success) {
+        setStatus('success');
+        setMessage('✓ Thank you! Your message has been sent successfully. We\'ll get back to you soon.');
+        formRef.current.reset();
+        setTimeout(() => {
+          setStatus('idle');
+          setMessage('');
+        }, 5000);
+      } else {
+        throw new Error(data.message || 'Failed to send message');
+      }
     } catch (error) {
       setStatus('error');
       setMessage('✗ Unable to send the message right now. Please try again later.');
-      console.error(error);
+      console.error('Contact form error:', error);
     }
   };
 
@@ -122,7 +147,7 @@ export default function Contact() {
             <span style={{ fontWeight: 600, color: 'var(--color-text)' }}>Your Name *</span>
             <input
               type="text"
-              name="from_name"
+              name="name"
               placeholder="John Doe"
               required
             />
@@ -132,18 +157,8 @@ export default function Contact() {
             <span style={{ fontWeight: 600, color: 'var(--color-text)' }}>Email Address *</span>
             <input
               type="email"
-              name="from_email"
+              name="email"
               placeholder="you@company.com"
-              required
-            />
-          </label>
-
-          <label style={{ display: 'grid', gap: 'var(--spacing-sm)' }}>
-            <span style={{ fontWeight: 600, color: 'var(--color-text)' }}>Subject *</span>
-            <input
-              type="text"
-              name="subject"
-              placeholder="e.g., Export Strategy Consultation"
               required
             />
           </label>
@@ -170,8 +185,17 @@ export default function Contact() {
             whileTap={{ scale: 0.98 }}
             disabled={status === 'sending'}
           >
-            {status === 'sending' ? 'Sending...' : 'Send Message'}
-            {status !== 'sending' && <Send size={18} />}
+            {status === 'sending' ? (
+              <>
+                <Loader2 size={18} className="animate-spin" />
+                Sending...
+              </>
+            ) : (
+              <>
+                Send Message
+                <Send size={18} />
+              </>
+            )}
           </motion.button>
 
           {message && (
